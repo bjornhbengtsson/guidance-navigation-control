@@ -30,6 +30,12 @@
 #define MEKF_SMALL_ANGLE_RAD    1.0e-6f
 
 /**
+ * @brief Rotation magnitude below which the covariance-transition coefficients
+ * use Taylor series, avoiding cancellation in single precision.
+ */
+#define MEKF_TRANSITION_SERIES_RAD    0.05f
+
+/**
  * @brief Smallest usable absolute determinant for a three-by-three matrix.
  */
 #define MEKF_MATRIX_INVERSE_MIN_DETERMINANT    1.0e-20f
@@ -493,6 +499,19 @@ float rotation_magnitude_rad;
 float half_rotation_rad;
 float quaternion_vector_scale;
 
+float skew[3][3] =
+    {
+    { 0.0f }
+    };
+
+float rotation_components[3];
+float theta_squared;
+float coefficient_a;
+float coefficient_b;
+float coefficient_c;
+float identity_term;
+float skew_squared;
+
 float gyro_noise_variance;
 float bias_random_walk_variance;
 
@@ -661,62 +680,87 @@ predicted_attitude = quat_normalize(predicted_attitude);
 /*
  * This whole next section propagates the filter’s six-element error state
  *
- * Construct the first-order discrete error-state transition matrix:
+ * Construct the discrete error-state transition matrix:
  *
  *     Phi =
  *         [
- *         I - skew(omega) * dt    -I * dt
- *                   0                I
+ *         transpose(R(delta_theta))    -J * dt
+ *                     0                   I
  *         ]
+ *
+ * For a constant rate over the timestep, with theta = norm(delta_theta) and
+ * S = skew(delta_theta):
+ *
+ *     transpose(R) = I - A * S + B * S^2
+ *     J            = I - B * S + C * S^2
+ *
+ *     A = sin(theta) / theta
+ *     B = (1 - cos(theta)) / theta^2
+ *     C = (theta - sin(theta)) / theta^3
+ *
+ * The upper-left block must be a true rotation. The first-order form I - S is
+ * not: it lengthens vectors, so covariance would grow on every step while the
+ * vehicle spins, without any new source of uncertainty.
  *
  * The upper-right block expresses that an error in the gyro-bias estimate
  * produces an error in propagated attitude.
- * An error that was entirely about one body axis can appear
- * partly along another axis after rotation.
- *
- * Constructs:
- *   -[ω]× * Δt = [     0     -ω_z*Δt   ω_y*Δt ]
- *                [  ω_z*Δt      0     -ω_x*Δt ]
- *                [ -ω_y*Δt   ω_x*Δt      0    ]
  */
-for ( row = 0U; row < MEKF_ERROR_STATE_DIM; row++ )
+theta_squared = rotation_magnitude_rad * rotation_magnitude_rad;
+
+if ( rotation_magnitude_rad < MEKF_TRANSITION_SERIES_RAD )
     {
-    state_transition[row][row] = 1.0f;
+    coefficient_a = 1.0f - theta_squared / 6.0f;
+    coefficient_b = 0.5f - theta_squared / 24.0f;
+    coefficient_c = 1.0f / 6.0f - theta_squared / 120.0f;
+    }
+else
+    {
+    coefficient_a = sinf(rotation_magnitude_rad) / rotation_magnitude_rad;
+
+    /* Half-angle form of (1 - cos(theta)) / theta^2. */
+    coefficient_b = sinf(0.5f * rotation_magnitude_rad) / rotation_magnitude_rad;
+    coefficient_b = 2.0f * coefficient_b * coefficient_b;
+
+    coefficient_c = (1.0f - coefficient_a) / theta_squared;
     }
 
-state_transition
-    [MEKF_ATTITUDE_ERROR_X]
-    [MEKF_ATTITUDE_ERROR_Y] =
-        corrected_gyro_rad_s.z * delta_time_s;
+rotation_components[0] = rotation_vector_rad.x;
+rotation_components[1] = rotation_vector_rad.y;
+rotation_components[2] = rotation_vector_rad.z;
 
-state_transition
-    [MEKF_ATTITUDE_ERROR_X]
-    [MEKF_ATTITUDE_ERROR_Z] =
-        -corrected_gyro_rad_s.y * delta_time_s;
+skew[0][1] = -rotation_vector_rad.z;
+skew[0][2] =  rotation_vector_rad.y;
+skew[1][0] =  rotation_vector_rad.z;
+skew[1][2] = -rotation_vector_rad.x;
+skew[2][0] = -rotation_vector_rad.y;
+skew[2][1] =  rotation_vector_rad.x;
 
-state_transition
-    [MEKF_ATTITUDE_ERROR_Y]
-    [MEKF_ATTITUDE_ERROR_X] =
-        -corrected_gyro_rad_s.z * delta_time_s;
-
-state_transition
-    [MEKF_ATTITUDE_ERROR_Y]
-    [MEKF_ATTITUDE_ERROR_Z] =
-        corrected_gyro_rad_s.x * delta_time_s;
-
-state_transition
-    [MEKF_ATTITUDE_ERROR_Z]
-    [MEKF_ATTITUDE_ERROR_X] =
-        corrected_gyro_rad_s.y * delta_time_s;
-
-state_transition
-    [MEKF_ATTITUDE_ERROR_Z]
-    [MEKF_ATTITUDE_ERROR_Y] =
-        -corrected_gyro_rad_s.x * delta_time_s;
-
-for ( axis = 0U; axis < 3U; axis++ )
+for ( row = 0U; row < 3U; row++ )
     {
-    state_transition[axis][axis + 3U] = -delta_time_s;
+    for ( column = 0U; column < 3U; column++ )
+        {
+        identity_term = ( row == column ) ? 1.0f : 0.0f;
+
+        /* S^2 = delta_theta * transpose(delta_theta) - theta^2 * I */
+        skew_squared =
+            rotation_components[row] * rotation_components[column] -
+            theta_squared * identity_term;
+
+        state_transition[row][column] =
+            identity_term -
+            coefficient_a * skew[row][column] +
+            coefficient_b * skew_squared;
+
+        state_transition[row][column + 3U] =
+            -delta_time_s *
+            (
+            identity_term -
+            coefficient_b * skew[row][column] +
+            coefficient_c * skew_squared
+            );
+        }
+
+    state_transition[row + 3U][row + 3U] = 1.0f;
     }
 
 /*

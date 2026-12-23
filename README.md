@@ -27,7 +27,7 @@ MEKF initialization               ██████████  Complete
 MEKF attitude prediction          ██████████  Complete
 MEKF covariance prediction        ██████████  Complete
 MEKF accelerometer correction     ██████████  Complete
-MEKF unit tests                   ██████████  722 passes
+MEKF unit tests                   ██████████  732 passes
 MEKF hardware integration         ░░░░░░░░░░  Planned
 *working on MEKF monte carlo simulation
 
@@ -393,22 +393,24 @@ The six-state transition matrix is:
 
 ```text
         ┌                         ┐
-        │ I - [ω̂×]Δt      -IΔt  │
+        │ R(δθ)ᵀ          -JΔt   │
 Φ   =   │                         │
-        │      0             I   │
+        │   0               I     │
         └                         ┘
 ```
 
-Expanded:
+With `δθ = ω̂Δt`, `θ = ||δθ||` and `S = [δθ×]`:
 
 ```text
-    ┌ 1       ω̂zΔt  -ω̂yΔt  -Δt    0      0  ┐
-    │-ω̂zΔt   1       ω̂xΔt    0    -Δt     0  │
-    │ ω̂yΔt  -ω̂xΔt   1        0     0     -Δt │
-Φ = │ 0       0       0        1     0      0  │
-    │ 0       0       0        0     1      0  │
-    └ 0       0       0        0     0      1  ┘
+R(δθ)ᵀ = I - A S + B S²
+J      = I - B S + C S²
+
+A = sin(θ) / θ
+B = (1 - cos(θ)) / θ²
+C = (θ - sin(θ)) / θ³
 ```
+
+`R(δθ)ᵀ` is a true rotation, so turning the vehicle rotates the attitude covariance without making it larger. The first-order form `I - S` is not a rotation. It makes covariance grow on every step while the vehicle spins.
 
 ---
 
@@ -754,7 +756,7 @@ The accelerometer update constrains tilt relative to gravity but cannot independ
 Latest recorded MEKF test result:
 
 ```text
-Passes: 722
+Passes: 732
 Fails:  0
 Result: PASS
 ```

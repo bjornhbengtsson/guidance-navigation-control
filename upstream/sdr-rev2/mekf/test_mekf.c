@@ -1482,18 +1482,18 @@ for ( row = 0U; row < MEKF_ERROR_STATE_DIM; row++ )
  *
  *     Phi_theta =
  *         [
- *          1.0    0.1    0.0
- *         -0.1    1.0    0.0
- *          0.0    0.0    1.0
+ *          cos(0.1)    sin(0.1)    0
+ *         -sin(0.1)    cos(0.1)    0
+ *             0           0        1
  *         ]
  *
  * Starting with attitude covariance diag(1, 4, 9), the propagated attitude
- * covariance should be:
+ * covariance is that matrix rotated, with its trace unchanged:
  *
  *     [
- *      1.04    0.30    0.00
- *      0.30    4.01    0.00
- *      0.00    0.00    9.00
+ *      1 + 3 sin^2(0.1)     1.5 sin(0.2)        0
+ *        1.5 sin(0.2)     4 - 3 sin^2(0.1)      0
+ *             0                  0              9
  *     ]
  */
 void test_mekf_predict_rotates_attitude_covariance
@@ -1565,11 +1565,11 @@ TEST_ASSERT_TRUE
         )
     );
 
-expected[MEKF_ATTITUDE_ERROR_X][MEKF_ATTITUDE_ERROR_X] = 1.04f;
-expected[MEKF_ATTITUDE_ERROR_X][MEKF_ATTITUDE_ERROR_Y] = 0.30f;
+expected[MEKF_ATTITUDE_ERROR_X][MEKF_ATTITUDE_ERROR_X] = 1.0299001f;
+expected[MEKF_ATTITUDE_ERROR_X][MEKF_ATTITUDE_ERROR_Y] = 0.2980040f;
 
-expected[MEKF_ATTITUDE_ERROR_Y][MEKF_ATTITUDE_ERROR_X] = 0.30f;
-expected[MEKF_ATTITUDE_ERROR_Y][MEKF_ATTITUDE_ERROR_Y] = 4.01f;
+expected[MEKF_ATTITUDE_ERROR_Y][MEKF_ATTITUDE_ERROR_X] = 0.2980040f;
+expected[MEKF_ATTITUDE_ERROR_Y][MEKF_ATTITUDE_ERROR_Y] = 3.9700999f;
 
 expected[MEKF_ATTITUDE_ERROR_Z][MEKF_ATTITUDE_ERROR_Z] = 9.00f;
 
@@ -1587,6 +1587,110 @@ for ( row = 0U; row < MEKF_ERROR_STATE_DIM; row++ )
     }
 
 } /* test_mekf_predict_rotates_attitude_covariance */
+
+/**
+ * @brief Verifies that spinning alone does not create attitude uncertainty.
+ *
+ * With no process noise and no bias uncertainty, prediction only rotates the
+ * attitude covariance, so its trace must not change. The rate and timestep
+ * match a rocket rolling at 400 deg/s with 41 ms samples, for 164 seconds.
+ */
+void test_mekf_predict_long_spin_preserves_uncertainty
+    (
+    void
+    )
+{
+unsigned int step;
+bool all_succeeded = true;
+float trace;
+
+MEKF_FILTER filter;
+MEKF_CONFIG config = make_valid_config();
+
+QUAT identity = { 1.0f, 0.0f, 0.0f, 0.0f };
+VECTOR_3F zero_vector = { 0.0f, 0.0f, 0.0f };
+
+/* 400 deg/s, mostly about X with some coning. */
+VECTOR_3F gyro_body_rad_s = { 6.9f, 0.7f, -0.7f };
+
+config.initial_gyro_bias_std_rad_s = zero_vector;
+config.gyro_noise_density_rad_s_sqrt_hz = 0.0f;
+config.gyro_bias_random_walk_rad_s2_sqrt_hz = 0.0f;
+
+TEST_ASSERT_TRUE
+    (
+    "MEKF initialization succeeds",
+    mekf_init( &filter, identity, zero_vector, &config )
+    );
+
+for ( step = 0U; step < 4000U; step++ )
+    {
+    all_succeeded = all_succeeded &&
+        mekf_predict( &filter, gyro_body_rad_s, 0.041f );
+    }
+
+TEST_ASSERT_TRUE( "Every prediction succeeds", all_succeeded );
+
+/* Initial trace is 0.1^2 + 0.2^2 + 0.3^2 = 0.14. Allow float roundoff. */
+trace = filter.covariance[0][0] + filter.covariance[1][1] + filter.covariance[2][2];
+
+TEST_ASSERT_NEAR_FLOAT
+    (
+    "Attitude covariance trace is preserved",
+    trace,
+    0.14f,
+    0.001f
+    );
+
+} /* test_mekf_predict_long_spin_preserves_uncertainty */
+
+/**
+ * @brief Verifies the attitude-to-bias transition block during rotation.
+ *
+ * Starting from bias variance 1 and nothing else, one step gives
+ * P_theta_bias = -J * dt. For a rotation of 0.5 rad about Z in 0.1 s:
+ *
+ *     J_xx = sin(0.5) / 0.5
+ *     J_xy = (1 - cos(0.5)) / 0.5
+ *     J_zz = 1
+ */
+void test_mekf_predict_bias_coupling_during_rotation
+    (
+    void
+    )
+{
+MEKF_FILTER filter;
+MEKF_CONFIG config = make_valid_config();
+
+QUAT identity = { 1.0f, 0.0f, 0.0f, 0.0f };
+VECTOR_3F zero_vector = { 0.0f, 0.0f, 0.0f };
+VECTOR_3F unit_vector = { 1.0f, 1.0f, 1.0f };
+VECTOR_3F gyro_body_rad_s = { 0.0f, 0.0f, 5.0f };
+
+config.initial_attitude_std_rad = zero_vector;
+config.initial_gyro_bias_std_rad_s = unit_vector;
+config.gyro_noise_density_rad_s_sqrt_hz = 0.0f;
+config.gyro_bias_random_walk_rad_s2_sqrt_hz = 0.0f;
+
+TEST_ASSERT_TRUE
+    (
+    "MEKF initialization succeeds",
+    mekf_init( &filter, identity, zero_vector, &config )
+    );
+
+TEST_ASSERT_TRUE
+    (
+    "Prediction succeeds",
+    mekf_predict( &filter, gyro_body_rad_s, 0.10f )
+    );
+
+TEST_ASSERT_NEAR_FLOAT( "J xx", filter.covariance[0][3], -0.09588511f, 1.0e-6f );
+TEST_ASSERT_NEAR_FLOAT( "J yy", filter.covariance[1][4], -0.09588511f, 1.0e-6f );
+TEST_ASSERT_NEAR_FLOAT( "J xy", filter.covariance[0][4], -0.02448349f, 1.0e-6f );
+TEST_ASSERT_NEAR_FLOAT( "J yx", filter.covariance[1][3], 0.02448349f, 1.0e-6f );
+TEST_ASSERT_NEAR_FLOAT( "J zz", filter.covariance[2][5], -0.10f, 1.0e-6f );
+
+} /* test_mekf_predict_bias_coupling_during_rotation */
 
 /*------------------------------------------------------------------------------
  Accelerometer Update Tests
@@ -2336,6 +2440,14 @@ unit_test tests[] =
     {
     "mekf_predict_rotates_attitude_covariance",
     test_mekf_predict_rotates_attitude_covariance
+    },
+    {
+    "mekf_predict_long_spin_preserves_uncertainty",
+    test_mekf_predict_long_spin_preserves_uncertainty
+    },
+    {
+    "mekf_predict_bias_coupling_during_rotation",
+    test_mekf_predict_bias_coupling_during_rotation
     },
     {
     "mekf_update_accelerometer_corrects_tilt",
