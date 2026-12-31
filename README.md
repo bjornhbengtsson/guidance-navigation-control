@@ -21,7 +21,8 @@ World-frame velocity foundation   ███████░░░  Validation ong
 
 Mahony attitude filter            ██████████  Complete (need to update from upstream SDR new revisions (enum, const, style edits, etc..) https://github.com/SunDevilRocketry/mod/pull/142
 Mahony unit tests                 ██████████  20,141 passes
-Mahony hardware validation        ██░░░░░░░░  In progress
+Mahony hardware validation        ██████████  Complete
+Mahony maiden flight              ██████████  24 October 2026
 
 MEKF initialization               ██████████  Complete
 MEKF attitude prediction          ██████████  Complete
