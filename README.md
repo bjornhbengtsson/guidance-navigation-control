@@ -22,6 +22,7 @@ World-frame velocity foundation   ███████░░░  Validation ong
 Mahony attitude filter            ██████████  Complete (need to update from upstream SDR new revisions (enum, const, style edits, etc..) https://github.com/SunDevilRocketry/mod/pull/142
 Mahony unit tests                 ██████████  20,141 passes
 Mahony hardware validation        ██░░░░░░░░  In progress
+Mahony maiden flight              ██████████  24 October 2026
 
 MEKF initialization               ██████████  Complete
 MEKF attitude prediction          ██████████  Complete
@@ -137,6 +138,8 @@ Pure inertial integration will drift over time. GPS, barometer, and other correc
 ## Mahony Attitude Filter
 
 The Mahony filter is one of the attitude estimators.
+
+Nose tilt matched the onboard video's horizon within about 2° RMS near apogee: [maiden flight data and video](https://github.com/bjornhbengtsson/Mahony-Attitude-Filter-Maiden-Flight).
 
 Implemented capabilities:
 
